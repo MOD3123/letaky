@@ -2,6 +2,7 @@
 <html lang="sk">
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="color-scheme" content="light dark">
 <title>Letáky</title>
@@ -300,7 +301,7 @@
   .pv-leaf canvas{ position:absolute; inset:0; width:100%; height:100%; background:#fff; border-radius:var(--shape-xs); backface-visibility:hidden; -webkit-backface-visibility:hidden; box-shadow:0 4px 20px rgba(0,0,0,.3); }
   .pv-leaf canvas.back{ transform:rotateY(180deg); }
 
-  #pdfCanvasScroll{ cursor:grab; }
+  #pdfCanvasScroll{ position:relative; cursor:grab; overflow-anchor:none; }
   #pdfCanvasScroll.dragging{ cursor:grabbing; user-select:none; }
 
   .shop-head{ position:relative; }
@@ -540,6 +541,8 @@
 const WORKER_BASE = 'https://letaky.2022vianoce.workers.dev';
 
 function openLetak(url, title, startPage){
+  // adresy prichádzajú z cudzích API: povolené sú len https
+  try{ if(new URL(url, location.href).protocol !== 'https:') return; }catch{ return; }
   // PDF letáky: zobraz priamo v aplikácii cez PDF.js (modal na celú obrazovku).
   // Externé (nie-kdejeakcia) PDF a iné stránky otvor v popup okne ako predtým.
   if(/\.pdf(\?|#|$)/i.test(url) || url.includes('letak-pdf') || url.includes('/coop/pdf?') || url.includes('/biedronka/pdf?') || url.includes('/moebelix/pdf?') || url.includes('/billa/pdf?') || url.includes('/jysk/pdf?') || url.includes('/mojobchod/pdf?')){
@@ -552,7 +555,7 @@ function openLetak(url, title, startPage){
     openPdfViewer(pdfUrl, title || 'Leták', startPage);
     return;
   }
-  window.open(url, '_blank', `left=0,top=0,width=${screen.availWidth},height=${screen.availHeight},resizable=yes,scrollbars=yes`);
+  window.open(url, '_blank', `noopener,noreferrer,left=0,top=0,width=${screen.availWidth},height=${screen.availHeight},resizable=yes,scrollbars=yes`);
 }
 
 // ───────── Native PDF Viewer (embed + blob URL) ─────────
@@ -577,9 +580,10 @@ function openLetak(url, title, startPage){
   const zoomOutBtn    = document.getElementById('pdfZoomOut');
   const zoomLabel     = document.getElementById('pdfZoomLabel');
 
-  /* PDF.js — self-hosted (GDPR), lokálne súbory v /vendor/pdfjs/ vedľa index.html */
-  const PDFJS_VERSION = '3.11.174';
-  const PDFJS_BASE    = 'vendor/pdfjs';
+  /* PDF.js — self-hosted (GDPR), lokálne súbory v /vendor/pdfjs-<verzia>/ vedľa index.html */
+  const PDFJS_VERSION = '6.2.108';
+  const PDFJS_BASE    = new URL(`vendor/pdfjs-${PDFJS_VERSION}/`, document.baseURI).href;
+  window.PDF_OPTS = { wasmUrl: PDFJS_BASE + 'wasm/' };
 
   let pdfDoc      = null;
   let currentPage = 1;
@@ -651,10 +655,7 @@ function openLetak(url, title, startPage){
     canvas.style.width  = viewport.width  + 'px';
     canvas.style.height = viewport.height + 'px';
 
-    const ctx = canvas.getContext('2d');
-    /* Scale context so PDF.js draws at full physical resolution */
-    ctx.scale(dpr, dpr);
-    await page.render({ canvasContext: ctx, viewport }).promise;
+    await page.render({ canvas, viewport, transform: [dpr, 0, 0, dpr, 0, 0] }).promise;
     if(viewport.scale !== scale || !wrapper.isConnected) return; /* medzitým sa zmenilo priblíženie */
     wrapper.style.width  = viewport.width  + 'px';
     wrapper.style.height = viewport.height + 'px';
@@ -789,10 +790,35 @@ function openLetak(url, title, startPage){
     });
     return best;
   }
+  /* Počas približovania sa mení len transform. Neviditeľný bod drží pôvodný
+     rozsah posúvania, aby strana pri zmenšovaní neposkočila. */
+  const spacer = document.createElement('div');
+  spacer.style.cssText = 'position:absolute;width:1px;height:1px;pointer-events:none';
+  let zoomAnimations = [];
+
+  /* Plynulý prechod zo starej polohy strán (before) do novej */
+  function glide(before){
+    if(matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const box = canvasScroll.getBoundingClientRect();
+    zoomAnimations = wrappers.map((w, i) => {
+      const a = before[i], b = w.getBoundingClientRect();
+      if(!a.width || !b.width) return null;
+      if(Math.max(a.bottom, b.bottom) < box.top || Math.min(a.top, b.top) > box.bottom) return null;
+      return w.animate([
+        { transformOrigin:'0 0', transform:`translate(${a.left - b.left}px,${a.top - b.top}px) scale(${a.width / b.width})` },
+        { transformOrigin:'0 0', transform:'none' }
+      ], { duration:180, easing:'cubic-bezier(.2,0,0,1)' });
+    }).filter(Boolean);
+  }
+
   async function redraw(anchor){
     if(!pdfDoc) return;
     const doc = pdfDoc, page = currentPage;
     if(doc !== pdfDoc || !wrappers.length) return;
+    zoomAnimations.forEach(a => a.cancel());
+    const before = anchor && wrappers.map(w => w.getBoundingClientRect()); /* vrátane náhľadu pri štipnutí */
+    wrappers.forEach(w => w.style.transform = w.style.transformOrigin = '');
+    spacer.remove();
     resizePages();
     setupLazyObserver();
     if(book) await showBook(anchor && !spread ? anchor.page : page, false);
@@ -805,6 +831,7 @@ function openLetak(url, title, startPage){
         behavior: 'instant'
       });
     }
+    if(before) glide(before);
     currentPage = anchor ? currentPage : page;
     updateNav();
     zoomLabel.textContent = Math.round(scale * 100) + '%';
@@ -1013,7 +1040,7 @@ function openLetak(url, title, startPage){
       const viewport = page.getViewport({ scale: 280 / page.getViewport({ scale:1 }).width });
       const canvas = target.querySelector('canvas');
       canvas.width = viewport.width; canvas.height = viewport.height;
-      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      await page.render({ canvas, viewport }).promise;
     }), { root: thumbs, rootMargin: '200px' });
     for(let i = 1; i <= doc.numPages; i++){
       const b = document.createElement('button');
@@ -1040,15 +1067,13 @@ function openLetak(url, title, startPage){
   });
 
   /* ── Load PDF.js lazily and open document ── */
-  async function loadPdfjsIfNeeded(){
-    if(window.pdfjsLib) return;
-    await new Promise((res, rej) => {
-      const s = document.createElement('script');
-      s.src = `${PDFJS_BASE}/pdf.min.js`;
-      s.onload = res; s.onerror = rej;
-      document.head.appendChild(s);
-    });
-    window.pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS_BASE}/pdf.worker.min.js`;
+  let pdfjsPromise = null;
+  function loadPdfjsIfNeeded(){
+    /* legacy build beží aj na trochu starších prehliadačoch */
+    return pdfjsPromise || (pdfjsPromise = import(PDFJS_BASE + 'pdf.min.mjs').then(lib => {
+      lib.GlobalWorkerOptions.workerSrc = PDFJS_BASE + 'pdf.worker.min.mjs';
+      window.pdfjsLib = lib;
+    }).catch(err => { pdfjsPromise = null; throw err; }));
   }
 
   window.loadPdfjs = loadPdfjsIfNeeded;
@@ -1122,8 +1147,8 @@ function openLetak(url, title, startPage){
       downloadLink.href = currentBlobUrl;
 
       showStatus('🔍', 'Spracúvam strany', 'Pripravujem náhľady…', false);
-      const doc = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-      if(id !== openId){ doc.destroy(); return; }
+      const doc = await window.pdfjsLib.getDocument({ data: arrayBuffer, ...window.PDF_OPTS }).promise;
+      if(id !== openId){ doc.loadingTask.destroy(); return; }
       pdfDoc = doc;
 
       /* Auto-fit scale to viewer width — important on mobile */
@@ -1173,39 +1198,64 @@ function openLetak(url, title, startPage){
   prevBtn.addEventListener('click', () => { if(currentPage > 1) scrollToPage(Math.max(1, currentPage - step())); });
   nextBtn.addEventListener('click', () => { if(pdfDoc && currentPage + step() <= pdfDoc.numPages) scrollToPage(currentPage + step()); });
 
-  /* ── Pinch-to-zoom (touch) ── */
-  let pinchStartDist = null;
-  let pinchStartScale = 1;
-  let pinchAnchor = null;
+  /* ── Pinch-to-zoom (touch) ──
+     Kým sú prsty na obrazovke, strany sa len zväčšujú cez transform (bez
+     prekresľovania). Nová veľkosť a ostré vykreslenie prídu až po pustení. */
+  let pinch = null;
+  const spread2 = t => ({
+    dist: Math.hypot(t[1].clientX - t[0].clientX, t[1].clientY - t[0].clientY),
+    x: (t[0].clientX + t[1].clientX) / 2,
+    y: (t[0].clientY + t[1].clientY) / 2
+  });
+  function drawPinch(){
+    if(!pinch) return;
+    pinch.frame = 0;
+    const k = pinch.scale / scale;
+    pinch.pages.forEach(w => w.style.transform = `translate(${pinch.x - pinch.startX}px,${pinch.y - pinch.startY}px) scale(${k})`);
+  }
+  function startPinch(touches){
+    zoomAnimations.forEach(a => a.cancel());
+    const p = spread2(touches), box = canvasScroll.getBoundingClientRect();
+    spacer.style.left = canvasScroll.scrollWidth - 1 + 'px';
+    spacer.style.top = canvasScroll.scrollHeight - 1 + 'px';
+    canvasScroll.appendChild(spacer);
+    /* stačia strany v okolí obrazovky; všetky sa otáčajú okolo stredu medzi prstami */
+    const pages = wrappers.filter(w => {
+      const r = w.getBoundingClientRect();
+      if(!r.width || r.bottom < box.top - box.height || r.top > box.bottom + box.height) return false;
+      w.style.transformOrigin = `${p.x - r.left}px ${p.y - r.top}px`;
+      return true;
+    });
+    pinch = { dist:p.dist || 1, startX:p.x, startY:p.y, x:p.x, y:p.y, scale, anchor:anchorAt(p.x, p.y), pages, frame:0 };
+  }
+  function endPinch(){
+    const p = pinch;
+    pinch = null;
+    cancelAnimationFrame(p.frame);
+    /* takmer prispôsobené = prispôsobené (aby fungovalo listovanie potiahnutím) */
+    const target = Math.abs(p.scale / fitScale - 1) < .06 ? fitScale : p.scale;
+    const box = canvasScroll.getBoundingClientRect();
+    scale = target;
+    applyZoom(p.anchor && { ...p.anchor, x:p.x - box.left, y:p.y - box.top });
+  }
   canvasScroll.addEventListener('touchstart', (e) => {
-    if(e.touches.length === 2){
-      pinchStartDist = Math.hypot(
-        e.touches[1].clientX - e.touches[0].clientX,
-        e.touches[1].clientY - e.touches[0].clientY
-      );
-      pinchStartScale = scale;
-      pinchAnchor = anchorAt((e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2);
-      e.preventDefault();
-    }
+    if(e.touches.length !== 2 || !pdfDoc || !wrappers.length) return;
+    e.preventDefault();
+    if(!pinch) startPinch(e.touches);
   }, { passive: false });
   canvasScroll.addEventListener('touchmove', (e) => {
-    if(e.touches.length === 2 && pinchStartDist !== null){
-      e.preventDefault();
-      const dist = Math.hypot(
-        e.touches[1].clientX - e.touches[0].clientX,
-        e.touches[1].clientY - e.touches[0].clientY
-      );
-      const ratio = dist / pinchStartDist;
-      scale = Math.min(maxScale(), Math.max(0.3, +(pinchStartScale * ratio).toFixed(2)));
-      zoomLabel.textContent = Math.round(scale * 100) + '%';
-    }
+    if(!pinch || e.touches.length < 2) return;
+    e.preventDefault();
+    const p = spread2(e.touches);
+    pinch.x = p.x;
+    pinch.y = p.y;
+    pinch.scale = Math.min(maxScale(), Math.max(Math.min(0.3, fitScale), scale * p.dist / pinch.dist));
+    zoomLabel.textContent = Math.round(pinch.scale * 100) + '%';
+    if(!pinch.frame) pinch.frame = requestAnimationFrame(drawPinch);
   }, { passive: false });
-  canvasScroll.addEventListener('touchend', (e) => {
-    if(pinchStartDist !== null && e.touches.length < 2){
-      pinchStartDist = null;
-      if(scale !== pinchStartScale) applyZoom(pinchAnchor);
-    }
-  }, { passive: true });
+  ['touchend','touchcancel'].forEach(type => canvasScroll.addEventListener(type, (e) => {
+    if(pinch && e.touches.length < 2) endPinch();
+  }, { passive: true }));
 
   function requestClose(){
     if(history.state?.letak) history.back(); /* zavrie to popstate */
@@ -1230,7 +1280,7 @@ function openLetak(url, title, startPage){
     canvasScroll.innerHTML = '';
     wrappers = [];
     Object.keys(pageCache).forEach(k => delete pageCache[k]);
-    pdfDoc?.destroy();
+    pdfDoc?.loadingTask.destroy();
     pdfDoc = null;
     if(currentBlobUrl){ URL.revokeObjectURL(currentBlobUrl); currentBlobUrl = null; }
     status.style.display = 'flex';
@@ -1622,10 +1672,10 @@ function openLetak(url, title, startPage){
     }catch(e){}
     try{
       await window.loadPdfjs();
-      const doc = await window.pdfjsLib.getDocument({ url: l.pdfUrl }).promise;
+      const doc = await window.pdfjsLib.getDocument({ url: l.pdfUrl, ...window.PDF_OPTS }).promise;
       const content = await (await doc.getPage(1)).getTextContent();
       const dates = parse(content.items.map(i => i.str).join(''));
-      doc.destroy();
+      doc.loadingTask.destroy();
       if(!dates) return l;
       try{ localStorage.setItem(key, JSON.stringify(dates)); }catch(e){}
       return { ...l, ...dates };
@@ -1735,7 +1785,7 @@ function openLetak(url, title, startPage){
       const hit = await stored(key);
       if(hit) return hit.pages;
       await window.loadPdfjs();
-      const doc = await window.pdfjsLib.getDocument({ url }).promise;
+      const doc = await window.pdfjsLib.getDocument({ url, ...window.PDF_OPTS }).promise;
       try{
         const pages = [];
         for(let n = 1; n <= doc.numPages; n++){
@@ -1746,7 +1796,7 @@ function openLetak(url, title, startPage){
         }
         await stored(key, { time:Date.now(), pages });
         return pages;
-      } finally { doc.destroy(); }
+      } finally { doc.loadingTask.destroy(); }
     })().catch(err => { delete running[key]; throw err; }));
   }
 
@@ -1764,10 +1814,10 @@ function openLetak(url, title, startPage){
     if(!openDocs.has(url)){
       if(openDocs.size >= 2){ // viac otvorených letákov by mobil neuniesol
         const [old, doc] = openDocs.entries().next().value;
-        openDocs.delete(old); doc.destroy();
+        openDocs.delete(old); doc.loadingTask.destroy();
       }
       await window.loadPdfjs();
-      openDocs.set(url, await window.pdfjsLib.getDocument({ url }).promise);
+      openDocs.set(url, await window.pdfjsLib.getDocument({ url, ...window.PDF_OPTS }).promise);
     }
     return openDocs.get(url);
   }
@@ -1786,7 +1836,7 @@ function openLetak(url, title, startPage){
     const clamp = (v, max) => Math.max(0, Math.min(v, max));
     const left = whole ? 0 : clamp(x + w / 2 - W / 2, vp.width - W), top = whole ? 0 : clamp(y - H * .3, vp.height - H); // cena býva pod názvom
     const ctx = canvas.getContext('2d');
-    await page.render({ canvasContext: ctx, viewport: page.getViewport({ scale, offsetX:-left, offsetY:-top }) }).promise;
+    await page.render({ canvas, viewport: page.getViewport({ scale, offsetX:-left, offsetY:-top }) }).promise;
     // na celej strane zvýrazníme všetky výskyty, vo výreze len ten hlavný
     const marks = whole ? items.filter(i => words.some(word => fold(i.str).includes(word))) : [];
     if(item && !marks.includes(item)) marks.push(item);
