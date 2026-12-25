@@ -1528,7 +1528,11 @@ function openLetak(url, title, startPage){
 
   // Lidl a Kaufland sa volajú podľa platnosti: Aktuálny / Budúci
   function leafletName(key, l){
-    const title = l.title || 'Leták';
+    // dátum je už pod názvom, z názvu ho preto vyhodíme
+    const title = (l.title || 'Leták')
+      .replace(/(?:(?<!\p{L})(?:platí|platný|platnosť)\s*:?\s*)?(?:(?<!\p{L})(?:od|do)\s+)?(?<!\d)\d{1,2}\.\s*(?:\d{1,2}\.(?:\s*\d{4})?)?(?=\s*(?:[-–—]|do(?!\p{L})|$|[),|]))(?:\s*(?:[-–—]|do(?!\p{L}))\s*\d{1,2}\.\s*\d{1,2}\.(?:\s*\d{4})?)?/giu, '')
+      .replace(/(?<!\d)\d{1,2}\.\s*\d{1,2}\.(?:\s*\d{4})?/g, '')
+      .replace(/\(\s*\)/g, '').replace(/\s{2,}/g, ' ').replace(/[\s\-–—,:|]+$/, '').trim() || 'Leták';
     if(key !== 'lidl' && key !== 'kaufland') return title;
     const when = dateInfo(l)[2] === 'future' ? 'Budúci' : 'Aktuálny';
     return title.startsWith('SPOTREBNÝ TOVAR') ? `${when} – ${title}` : `${when} leták`;
