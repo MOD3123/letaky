@@ -1304,6 +1304,8 @@ function openLetak(url, title, startPage){
     const curWeek = getWeekNumber(today);
     const lastWeekDay = new Date(today); lastWeekDay.setDate(today.getDate()-7);
     const prevWeek = getWeekNumber(lastWeekDay);
+    const nextWeekDay = new Date(today); nextWeekDay.setDate(today.getDate()+7);
+    const nextWeek = getWeekNumber(nextWeekDay);
     const leaflets = [];
     const seenMain = new Set();
     const seenRelated = new Set();
@@ -1312,7 +1314,7 @@ function openLetak(url, title, startPage){
     // takže aktuálne platný leták môže patriť do "predchádzajúceho" ISO týždňa
     // (napr. leták od štvrtka minulého týždňa je ešte platný aj tento utorok).
     // Preto sa musia skontrolovať OBA týždne a nesmie sa skončiť po prvom náleze.
-    for(const w of [prevWeek, curWeek]){
+    for(const w of [prevWeek, curWeek, nextWeek]){
       const id = `SK_sk_KDZ_1020_SK${padZ2(w)}-LFT`;
       try{
         const f = await fetchSchwarzFlyer(id, '1020');
@@ -1428,7 +1430,7 @@ function openLetak(url, title, startPage){
       const b = el('button', alt ? 'btn alt' : 'btn', label);
       b.onclick = () => {
         if(id){ state[id].open = true; save(); r.querySelector('.tag')?.remove(); }
-        openLetak(url, (info[2] ? 'Budúci: ' : '') + shop + ' – ' + name);
+        openLetak(url, (info[2] && !name.startsWith('Budúci') ? 'Budúci: ' : '') + shop + ' – ' + name);
       };
       a.appendChild(b);
     });
@@ -1524,6 +1526,13 @@ function openLetak(url, title, startPage){
   }
   Object.entries(SHOPS).forEach(([key,[label,color]]) => addCard(key, label, color));
 
+  // Lidl a Kaufland sa volajú podľa platnosti: Aktuálny / Budúci
+  function leafletName(key, l){
+    const title = l.title || 'Leták';
+    if(key !== 'lidl' && key !== 'kaufland') return title;
+    const when = dateInfo(l)[2] === 'future' ? 'Budúci' : 'Aktuálny';
+    return title.startsWith('SPOTREBNÝ TOVAR') ? `${when} – ${title}` : `${when} leták`;
+  }
   const found = {}; // letáky podľa obchodu, pre hľadanie
   function fill(key, items, failed){
     found[key] = items;
@@ -1534,7 +1543,7 @@ function openLetak(url, title, startPage){
       const buttons = [];
       if(l.pdfUrl) buttons.push(['Otvoriť v čítačke', l.pdfUrl, false]);
       if(l.flyerUrl) buttons.push(['Otvoriť externe', l.flyerUrl, true]);
-      box.appendChild(row(l.title || 'Leták', dateInfo(l), buttons, shopName, [key, l.title || '', l.validFrom || '', l.validTo || ''].join('|')));
+      box.appendChild(row(leafletName(key, l), dateInfo(l), buttons, shopName, [key, l.title || '', l.validFrom || '', l.validTo || ''].join('|')));
     });
     // ak máme letáky priamo z Tesca, skladané odkazy netreba
     const used = new Set(items.map(l => l.flyerUrl));
@@ -1883,17 +1892,18 @@ function openLetak(url, title, startPage){
       if(!where.size) text = 'Vyberte aspoň jeden obchod cez ozubené koliesko.';
       statusLine.textContent = text;
     }
-    function add({ l, shop }, page, exact){
+    function add({ l, shop, key }, page, exact){
+      const name = leafletName(key, l);
       const b = el('button', 'hit'); b.type = 'button';
       const canvas = el('canvas');
       canvas.width = 1; canvas.height = 1;
       canvas.job = [urlOf(l), page, words];
       const [range, note, kind] = dateInfo(l);
       const future = kind === 'future';
-      b.append(canvas, el('b', '', shop), el('span', '', `${range ? range + ', ' : ''}strana ${page}`));
+      b.append(canvas, el('b', '', key === 'lidl' || key === 'kaufland' ? `${shop} – ${name}` : shop), el('span', '', `${range ? range + ', ' : ''}strana ${page}`));
       if(future) b.append(el('div','date future', note));
       b.onclick = () => showCrop(canvas, `${shop}, strana ${page}` + (range ? ` (${range}${future ? ', ešte neplatí' : ''})` : ''),
-        () => openLetak(l.pdfUrl, (future ? 'Budúci: ' : '') + shop + ' – ' + (l.title || 'Leták'), page));
+        () => openLetak(l.pdfUrl, (future && !name.startsWith('Budúci') ? 'Budúci: ' : '') + shop + ' – ' + name, page));
       (exact ? hits : more.lastElementChild).appendChild(b);
       seen.observe(canvas);
       if(exact) count++;
