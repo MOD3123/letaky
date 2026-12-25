@@ -1452,8 +1452,8 @@ function openLetak(url, title, startPage){
       const wed = new Date(now); wed.setDate(now.getDate() - ((now.getDay()+4)%7));
       const next = new Date(wed); next.setDate(wed.getDate()+7);
       const url = d => `https://www.tesco.sk/akciove-ponuky/letaky-a-katalogy/hypermarkety/tesco-letak-${d.getFullYear()}-${padZ2(d.getMonth()+1)}-${padZ2(d.getDate())}/1/`;
-      const links = [['Hypermarket – aktuálny', url(wed)]];
-      if(now.getDay() === 1 || now.getDay() === 2) links.push(['Hypermarket – nový', url(next)]);
+      const links = [['Aktuálny – Hypermarket', url(wed)]];
+      if(now.getDay() === 1 || now.getDay() === 2) links.push(['Budúci – Hypermarket', url(next)]);
       return links;
     }
     return [];
@@ -1526,15 +1526,24 @@ function openLetak(url, title, startPage){
   }
   Object.entries(SHOPS).forEach(([key,[label,color]]) => addCard(key, label, color));
 
-  // Lidl a Kaufland sa volajú podľa platnosti: Aktuálny / Budúci
+  // Lidl, Kaufland, Tesco, Billa, Biedronka a JYSK sa volajú podľa platnosti: Aktuálny / Budúci
   function leafletName(key, l){
     // dátum je už pod názvom, z názvu ho preto vyhodíme
     const title = (l.title || 'Leták')
       .replace(/(?:(?<!\p{L})(?:platí|platný|platnosť)\s*:?\s*)?(?:(?<!\p{L})(?:od|do)\s+)?(?<!\d)\d{1,2}\.\s*(?:\d{1,2}\.(?:\s*\d{4})?)?(?=\s*(?:[-–—]|do(?!\p{L})|$|[),|]))(?:\s*(?:[-–—]|do(?!\p{L}))\s*\d{1,2}\.\s*\d{1,2}\.(?:\s*\d{4})?)?/giu, '')
       .replace(/(?<!\d)\d{1,2}\.\s*\d{1,2}\.(?:\s*\d{4})?/g, '')
       .replace(/\(\s*\)/g, '').replace(/\s{2,}/g, ' ').replace(/[\s\-–—,:|]+$/, '').trim() || 'Leták';
-    if(key !== 'lidl' && key !== 'kaufland') return title;
+    if(!['lidl','kaufland','tesco','billa','biedronka','jysk'].includes(key)) return title;
     const when = dateInfo(l)[2] === 'future' ? 'Budúci' : 'Aktuálny';
+    if(key === 'tesco') return `${when} – ${title}`;
+    if(key === 'billa' || key === 'biedronka' || key === 'jysk'){
+      // číslo týždňa nahrádza Aktuálny / Budúci
+      const rest = title
+        .replace(/(?<![\p{L}\d])(?:\d{1,2}\s*\.?\s*(?:týždeň|týždňa|tyzden|tyzdna|týž\.|KT(?!\p{L}))|(?:týždeň|tyzden|KT|KW|W)\s*\.?\s*\d{1,2}(?!\d))(?:\s*[\/ ]?\s*20\d\d)?/giu, '')
+        .replace(/\(\s*\)/g, '').replace(/\s{2,}/g, ' ').replace(/^[\s\-–—,:|_\/]+|[\s\-–—,:|_\/]+$/g, '');
+      const own = rest.replace(/^(?:(?:(?:billa|biedronka|jysk)\s+)?let[áa]k(?!\p{L})|(?:billa|biedronka|jysk)$)[\s\-–—,:|]*/iu, '');
+      return own ? `${when} – ${own}` : `${when} leták`;
+    }
     return title.startsWith('SPOTREBNÝ TOVAR') ? `${when} – ${title}` : `${when} leták`;
   }
   const found = {}; // letáky podľa obchodu, pre hľadanie
