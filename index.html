@@ -1869,7 +1869,7 @@ function openLetak(url, title, startPage){
       text += count ? `Nájdené strany: ${count}.` : done < total ? '' : similar ? 'Presné slovo sa nenašlo, pozrite podobné.' : 'Nič sa nenašlo.';
       if(done === total){
         if(noText) text += ` Bez textu (obrázky): ${noText}.`;
-        if(failed) text += ` Nepodarilo sa načítať: ${failed}, skúste hľadať znova.`;
+        if(failed) text += ` Nepodarilo sa načítať: ${failed}.`;
         if(skipped.size) text += ` Bez PDF, nehľadalo sa: ${[...skipped].join(', ')}.`;
       }
       if(!where.size) text = 'Vyberte aspoň jeden obchod cez ozubené koliesko.';
