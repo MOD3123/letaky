@@ -838,6 +838,9 @@ function openLetak(url, title, startPage){
   }
 
   const maxScale = () => Math.max(3, (fitScale || 1) * 2);
+  /* na mobile sa nedá oddialiť viac než na predvolenú veľkosť */
+  const touchDevice = matchMedia('(pointer:coarse)');
+  const minScale = fallback => touchDevice.matches ? fitScale : fallback;
 
   /* Dvojité ťuknutie / dvojklik: priblížiť 2× a späť */
   let lastTap = { time:0, x:0, y:0 };
@@ -1100,9 +1103,12 @@ function openLetak(url, title, startPage){
     resizeTimer = setTimeout(async () => {
       if(!viewer.classList.contains('open') || !pdfDoc) return;
       const narrow = spread && window.innerWidth < 900;
+      const fitted = scale === fitScale;
       if(narrow) setSpread(false);
-      else if(scale !== fitScale) return;
-      scale = await calcFitScale(pdfDoc);
+      const fit = await calcFitScale(pdfDoc);
+      /* priblíženú stranu nechaj tak, ak nie je menšia než nové minimum */
+      if(!narrow && !fitted && !(touchDevice.matches && scale < fit)) return;
+      scale = fit;
       applyZoom();
     }, 200);
   });
@@ -1189,8 +1195,9 @@ function openLetak(url, title, startPage){
     applyZoom(anchorAt());
   });
   zoomOutBtn.addEventListener('click', () => {
-    if(scale <= 0.5) return;
-    scale = Math.max(0.5, +(scale - 0.25).toFixed(2));
+    const min = minScale(0.5);
+    if(scale <= min) return;
+    scale = Math.max(min, +(scale - 0.25).toFixed(2));
     applyZoom(anchorAt());
   });
 
@@ -1249,7 +1256,7 @@ function openLetak(url, title, startPage){
     const p = spread2(e.touches);
     pinch.x = p.x;
     pinch.y = p.y;
-    pinch.scale = Math.min(maxScale(), Math.max(Math.min(0.3, fitScale), scale * p.dist / pinch.dist));
+    pinch.scale = Math.min(maxScale(), Math.max(minScale(Math.min(0.3, fitScale)), scale * p.dist / pinch.dist));
     zoomLabel.textContent = Math.round(pinch.scale * 100) + '%';
     if(!pinch.frame) pinch.frame = requestAnimationFrame(drawPinch);
   }, { passive: false });
