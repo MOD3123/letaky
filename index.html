@@ -1643,17 +1643,17 @@ function openLetak(url, title, startPage){
   const active = l => !l.validTo || day(l.validTo) >= new Date(new Date().setHours(0,0,0,0));
   const TESCO_PATHS = { Hypermarket:'hypermarkety', Supermarket:'supermarkety', 'Katalóg':'katalog' };
   const manual = TESCO_PDF.filter(active)
-    .map(l => ({ title:l.title, validFrom:l.validFrom, validTo:l.validTo, pdfUrl:`${LETAKY_API}tesco/pdf?url=${encodeURIComponent(l.pdf)}`,
+    .map(l => ({ title:l.title, validFrom:l.validFrom, validTo:l.validTo, pdfUrl:l.pdf,
       flyerUrl:`https://www.tesco.sk/akciove-ponuky/letaky-a-katalogy/${TESCO_PATHS[l.title]}/tesco-letak-${l.validFrom}/1/` }));
   fill('sconto', SCONTO.filter(active));
   // Zoznam z Workera; ak zlyhá, ostanú ručne pridané PDF a skladané odkazy
   const tescoLeaflets = fetch(LETAKY_API + 'tesco')
     .then(r => r.ok ? r.json() : [])
     .then(list => list.filter(l => TESCO_NAMES[l.type] && active(l))
-      .map(l => ({ fromTesco:true, title:TESCO_NAMES[l.type], validFrom:l.validFrom, validTo:l.validTo, pdfUrl:l.pdfUrl, flyerUrl:l.url })))
+      .map(l => ({ fromTesco:true, title:TESCO_NAMES[l.type], validFrom:l.validFrom, validTo:l.validTo, pdfUrl:new URL(l.pdfUrl, LETAKY_API).searchParams.get('url') || l.pdfUrl, flyerUrl:l.url })))
     .catch(() => [])
     // ručne pridaný leták vynecháme, ak ho už vrátil Worker
-    .then(auto => [...auto, ...manual.filter(m => !auto.some(a => new URL(a.pdfUrl).search === new URL(m.pdfUrl).search))]);
+    .then(auto => [...auto, ...manual.filter(m => !auto.some(a => a.pdfUrl === m.pdfUrl))]);
   // Coop Jednota priamo z coop.sk cez Worker; regionálne letáky bez PDF majú len externé otvorenie
   const coopLeaflets = fetch(LETAKY_API + 'coop')
     .then(r => r.ok ? r.json() : [])
@@ -1737,7 +1737,7 @@ function openLetak(url, title, startPage){
       extra.forEach(k => addCard(k, NAMES[k] || k.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' '), COLORS[k] || '#8B5000'));
       [...others, ...extra].forEach(k => {
         const items = active.filter(l => key(l) === k);
-        if(k === 'tesco') tescoLeaflets.then(t => fill(k, [...t, ...items]));
+        if(k === 'tesco') tescoLeaflets.then(t => fill(k, t.length ? t : items)); // hlavné API len ako záloha
         else if(k === 'coop') coopLeaflets.then(c => fill(k, c.length ? c : items)); // hlavné API len ako záloha
         else fill(k, items);
       });
